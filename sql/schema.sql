@@ -17,6 +17,7 @@ create table if not exists airbnb_alloggi (
   costo_pulizia_default   numeric(10,2) not null default 0, -- quanto paghi la signora
   prezzo_base             numeric(10,2),                  -- prezzo per notte di riferimento
   prezzo_minimo           numeric(10,2),                  -- sotto questo non conviene
+  annuncio_airbnb         text,                           -- nome dell'annuncio nel CSV di Airbnb
   attivo                  boolean not null default true,
   note                    text,
   created_at              timestamptz not null default now()
@@ -32,6 +33,7 @@ create table if not exists airbnb_canali (
                     check (nome in ('airbnb', 'booking', 'diretto', 'altro')),
   ical_url          text,                                -- link iCal di esportazione
   commissione_pct   numeric(5,2) not null default 0,     -- % trattenuta dal canale
+  ritenuta_pct      numeric(5,2) not null default 0,     -- % ritenuta fiscale trattenuta (Airbnb: 21)
   attivo            boolean not null default true,
   ultimo_sync       timestamptz,
   created_at        timestamptz not null default now(),
@@ -48,6 +50,7 @@ create table if not exists airbnb_prenotazioni (
   alloggio_id         bigint not null references airbnb_alloggi(id) on delete cascade,
   canale_id           bigint references airbnb_canali(id) on delete set null,
   uid_ical            text,                               -- UID dell'evento iCal
+  codice              text,                               -- codice prenotazione (es. HMABC12345)
   check_in            date not null,
   check_out           date not null,
   notti               int generated always as (check_out - check_in) stored,
@@ -57,7 +60,8 @@ create table if not exists airbnb_prenotazioni (
                       check (stato in ('confermata', 'cancellata', 'bloccata')),
   importo_lordo       numeric(10,2),                      -- pagato dall'ospite
   commissione         numeric(10,2),                      -- trattenuta dal canale
-  netto               numeric(10,2),                      -- incassato da te
+  netto               numeric(10,2),                      -- dopo la commissione, prima della ritenuta
+  ritenuta            numeric(10,2) default 0,            -- ritenuta fiscale trattenuta dal canale
   tassa_soggiorno     numeric(10,2) default 0,
   tassa_versata       boolean not null default false,
   alloggiati_inviata  boolean not null default false,     -- schedina Alloggiati Web
@@ -70,6 +74,8 @@ create table if not exists airbnb_prenotazioni (
 
 create index if not exists idx_airbnb_prenotazioni_date
   on airbnb_prenotazioni (alloggio_id, check_in, check_out);
+create index if not exists idx_airbnb_prenotazioni_codice
+  on airbnb_prenotazioni (codice);
 
 -- ---------------------------------------------------------------------
 -- 4. PULIZIE: una per check-out, create in automatico (vedi trigger)
@@ -192,6 +198,7 @@ with mesi as (
          coalesce(sum(importo_lordo), 0)  as lordo,
          coalesce(sum(commissione), 0)    as commissioni,
          coalesce(sum(netto), 0)          as netto,
+         coalesce(sum(ritenuta), 0)       as ritenute,
          coalesce(sum(tassa_soggiorno),0) as tassa_soggiorno
   from airbnb_prenotazioni where stato = 'confermata'
   group by 1, 2
@@ -215,15 +222,19 @@ chiavi as (
   union select alloggio_id, mese from sp_dirette
   union select a.id, c.mese from sp_comuni c cross join airbnb_alloggi a where a.attivo
 )
+-- netto = dopo la commissione; versato = netto - ritenuta (quello che arriva in banca)
+-- utile = versato - pulizie - spese
 select al.nome as alloggio, k.mese,
        coalesce(m.prenotazioni, 0) as prenotazioni,
        coalesce(m.notti, 0)        as notti,
        coalesce(m.lordo, 0)        as lordo,
        coalesce(m.commissioni, 0)  as commissioni,
        coalesce(m.netto, 0)        as netto,
+       coalesce(m.ritenute, 0)     as ritenute,
+       coalesce(m.netto, 0) - coalesce(m.ritenute, 0) as versato,
        coalesce(p.pulizie, 0)      as pulizie,
        coalesce(d.spese, 0) + coalesce(c.quota, 0) as spese,
-       coalesce(m.netto, 0) - coalesce(p.pulizie, 0)
+       coalesce(m.netto, 0) - coalesce(m.ritenute, 0) - coalesce(p.pulizie, 0)
          - coalesce(d.spese, 0) - coalesce(c.quota, 0) as utile,
        coalesce(m.tassa_soggiorno, 0) as tassa_soggiorno
 from chiavi k
@@ -254,8 +265,8 @@ insert into airbnb_alloggi (nome, tipo, posti_letto, costo_pulizia_default)
 values ('Stanza 1', 'stanza', 2, 0)
 on conflict (nome) do nothing;
 
-insert into airbnb_canali (alloggio_id, nome, ical_url, commissione_pct)
-select id, 'airbnb', 'INCOLLA_QUI_IL_LINK_ICAL_AIRBNB', 3
+insert into airbnb_canali (alloggio_id, nome, ical_url, commissione_pct, ritenuta_pct)
+select id, 'airbnb', 'INCOLLA_QUI_IL_LINK_ICAL_AIRBNB', 18.9, 21
 from airbnb_alloggi where nome = 'Stanza 1'
 on conflict (alloggio_id, nome) do nothing;
 

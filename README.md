@@ -1,19 +1,22 @@
 # mcp-airbnb
 
-Server MCP per gestire la stanza su Airbnb (predisposto per più stanze e Booking).
+App (PWA + server MCP) per gestire la casa su Airbnb: calendario, pulizie, conti, ritenuta fiscale.
+Predisposta per più stanze e per Booking. Tutte le tabelle hanno il prefisso `airbnb_`:
+convivono nello stesso progetto Supabase di mcp-home senza conflitti.
 
-## Setup
-Tutte le tabelle hanno il prefisso `airbnb_`: si possono creare nello stesso progetto Supabase di mcp-home senza conflitti.
-1. Supabase > SQL Editor: esegui `sql/schema.sql` (poi inserisci link iCal, commissione e costo pulizia).
-2. Render: build `pip install -r requirements.txt`, start `python server.py`.
-3. Variabili d'ambiente: `SUPABASE_URL`, `SUPABASE_KEY` (service_role), `SYNC_TOKEN`, `APP_PASSWORD` (password della PWA; se manca vale `SYNC_TOKEN`).
-4. cron-job.org: ogni ora `https://TUO-SERVIZIO.onrender.com/sync?token=SYNC_TOKEN`.
-5. PWA: apri `https://TUO-SERVIZIO.onrender.com/` dal telefono e aggiungila alla schermata Home.
-6. Connettore Claude: `https://TUO-SERVIZIO.onrender.com/mcp`.
+## Installazione nuova
+1. Supabase > SQL Editor: esegui `sql/schema.sql`.
+2. Render: build `pip install -r requirements.txt`, start `python server.py`, `PYTHON_VERSION=3.12.8`.
+3. Variabili: `SUPABASE_URL`, `SUPABASE_KEY` (service_role), `SYNC_TOKEN`, `APP_PASSWORD` (facoltativa, altrimenti vale `SYNC_TOKEN`).
+4. Apri `https://mcp-airbnb.onrender.com/`, entra con la password, vai in Impostazioni e incolla il link iCal di Airbnb.
+5. cron-job.org: ogni ora `https://mcp-airbnb.onrender.com/sync?token=SYNC_TOKEN`.
 
-## Aggiungere stanza 2 o Booking
-```sql
-insert into airbnb_alloggi (nome) values ('Stanza 2');
-insert into airbnb_canali (alloggio_id, nome, ical_url, commissione_pct)
-  select id, 'booking', 'LINK_ICAL_BOOKING', 15 from airbnb_alloggi where nome = 'Stanza 1';
-```
+## Aggiornamenti del database
+- `sql/migrazione_002.sql`: import CSV Airbnb, ritenuta fiscale, codice prenotazione (da eseguire una volta).
+
+## Uso
+- Oggi: cose da fare, prossimi soggiorni, buchi nel calendario.
+- Calendario: mese con occupazione, arrivi e pulizie.
+- Conti: utile, versato in banca, ritenuta, spese. In fondo "Importa CSV Airbnb"
+  (Airbnb > Guadagni > cronologia transazioni > esporta CSV), consigliato una volta al mese.
+- Impostazioni: stanze, costo pulizia, link iCal, commissione e ritenuta, collegamento a Booking.

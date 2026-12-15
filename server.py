@@ -20,10 +20,15 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 from supabase import create_client
 
+from airbnb_csv import leggi_csv
 from ical_sync import classifica_evento, codice_prenotazione, notti_libere, parse_ical
 
 db = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
 mcp = FastMCP("mcp-airbnb", host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
+
+CAMPI_PRENOTAZIONE = ("id,codice,check_in,check_out,notti,ospiti,nome_ospite,stato,importo_lordo,"
+                      "commissione,netto,ritenuta,tassa_soggiorno,tassa_versata,alloggiati_inviata,note,"
+                      "airbnb_alloggi(nome),airbnb_canali(nome)")
 
 CATEGORIE = ["bollette", "condominio", "internet", "scorte", "biancheria",
              "manutenzione", "arredo", "tasse", "altro"]
@@ -73,9 +78,20 @@ def sincronizza() -> dict:
             esito["errori"].append(f"{c['nome']}: {e}")
             continue
 
+        # Prenotazioni create dall'import CSV (uid "csv-..."): si agganciano all'evento iCal
+        da_csv = (db.table("airbnb_prenotazioni").select("id,codice,check_in,check_out")
+                    .eq("canale_id", c["id"]).like("uid_ical", "csv-%").execute().data)
+
         visti = set()
         for ev in eventi:
             visti.add(ev["uid"])
+            codice = codice_prenotazione(ev)
+            for x in da_csv:
+                if (codice and x["codice"] == codice) or (
+                        x["check_in"] == ev["check_in"].isoformat() and x["check_out"] == ev["check_out"].isoformat()):
+                    db.table("airbnb_prenotazioni").update({"uid_ical": ev["uid"]}).eq("id", x["id"]).execute()
+                    da_csv.remove(x)
+                    break
             riga = {
                 "alloggio_id": c["alloggio_id"],
                 "canale_id": c["id"],
@@ -84,20 +100,19 @@ def sincronizza() -> dict:
                 "check_out": ev["check_out"].isoformat(),
                 "stato": classifica_evento(ev, c["nome"]),
             }
-            # Gli importi inseriti a mano non vengono toccati: l'upsert aggiorna solo questi campi
-            db.table("airbnb_prenotazioni").upsert(riga, on_conflict="canale_id,uid_ical").execute()
-            codice = codice_prenotazione(ev)
             if codice:
-                (db.table("airbnb_prenotazioni").update({"note": f"Codice {codice}"})
-                   .eq("canale_id", c["id"]).eq("uid_ical", ev["uid"]).is_("note", "null").execute())
+                riga["codice"] = codice
+            # Gli importi inseriti a mano o dal CSV non vengono toccati: l'upsert aggiorna solo questi campi
+            db.table("airbnb_prenotazioni").upsert(riga, on_conflict="canale_id,uid_ical").execute()
             esito["nuove_o_aggiornate"] += 1
 
-        # Prenotazioni future sparite dal calendario = cancellate
+        # Prenotazioni future sparite dal calendario = cancellate (non quelle venute dal CSV)
         future = (db.table("airbnb_prenotazioni").select("id,uid_ical")
                     .eq("canale_id", c["id"]).neq("stato", "cancellata")
                     .gte("check_out", oggi.isoformat()).execute().data)
         for p in future:
-            if p["uid_ical"] and p["uid_ical"] not in visti:
+            uid = p["uid_ical"] or ""
+            if uid and not uid.startswith("csv-") and uid not in visti:
                 db.table("airbnb_prenotazioni").update({"stato": "cancellata"}).eq("id", p["id"]).execute()
                 esito["cancellate"] += 1
 
@@ -120,9 +135,7 @@ def prenotazioni(dal: str | None = None, al: str | None = None,
     dal = dal or date.today().isoformat()
     al = al or (date.today() + timedelta(days=60)).isoformat()
     q = (db.table("airbnb_prenotazioni")
-           .select("id,check_in,check_out,notti,ospiti,nome_ospite,stato,importo_lordo,"
-                   "commissione,netto,tassa_soggiorno,alloggiati_inviata,note,"
-                   "airbnb_alloggi(nome),airbnb_canali(nome)")
+           .select(CAMPI_PRENOTAZIONE)
            .gte("check_out", dal).lte("check_in", al).order("check_in"))
     q = q.in_("stato", ["confermata", "bloccata"] if includi_bloccate else ["confermata"])
     if alloggio:
@@ -135,21 +148,27 @@ def aggiorna_prenotazione(id: int, importo_lordo: float | None = None, netto: fl
                           commissione: float | None = None, ospiti: int | None = None,
                           nome_ospite: str | None = None, tassa_soggiorno: float | None = None,
                           alloggiati_inviata: bool | None = None, tassa_versata: bool | None = None,
-                          note: str | None = None) -> dict:
-    """Completa i dati di una prenotazione. Se dai solo il lordo, commissione e netto
-    vengono calcolati con la percentuale del canale."""
+                          note: str | None = None, ritenuta: float | None = None) -> dict:
+    """Completa i dati di una prenotazione. Se dai solo il lordo, commissione, netto e ritenuta
+    fiscale vengono calcolati con le percentuali del canale (Airbnb: commissione e ritenuta 21%).
+    netto = dopo la commissione; quello che arriva in banca è netto - ritenuta."""
     campi = {k: v for k, v in {
         "importo_lordo": importo_lordo, "netto": netto, "commissione": commissione,
         "ospiti": ospiti, "nome_ospite": nome_ospite, "tassa_soggiorno": tassa_soggiorno,
         "alloggiati_inviata": alloggiati_inviata, "tassa_versata": tassa_versata, "note": note,
+        "ritenuta": ritenuta,
     }.items() if v is not None}
-    if importo_lordo is not None and netto is None and commissione is None:
-        p = db.table("airbnb_prenotazioni").select("airbnb_canali(commissione_pct)").eq("id", id).single().execute().data
-        pct = float((p.get("airbnb_canali") or {}).get("commissione_pct") or 0)
-        campi["commissione"] = round(importo_lordo * pct / 100, 2)
-        campi["netto"] = round(importo_lordo - campi["commissione"], 2)
-    elif netto is not None and importo_lordo is not None and commissione is None:
-        campi["commissione"] = round(importo_lordo - netto, 2)
+    if importo_lordo is not None:
+        p = (db.table("airbnb_prenotazioni").select("airbnb_canali(commissione_pct,ritenuta_pct)")
+               .eq("id", id).single().execute().data)
+        canale = p.get("airbnb_canali") or {}
+        if netto is None and commissione is None:
+            campi["commissione"] = round(importo_lordo * float(canale.get("commissione_pct") or 0) / 100, 2)
+            campi["netto"] = round(importo_lordo - campi["commissione"], 2)
+        elif netto is not None and commissione is None:
+            campi["commissione"] = round(importo_lordo - netto, 2)
+        if ritenuta is None:
+            campi["ritenuta"] = round(importo_lordo * float(canale.get("ritenuta_pct") or 0) / 100, 2)
     return db.table("airbnb_prenotazioni").update(campi).eq("id", id).execute().data[0]
 
 
@@ -218,8 +237,8 @@ def riepilogo(mese: str | None = None, anno: int | None = None) -> dict:
         inizio, _ = _mese(mese)
         q = q.eq("mese", inizio)
     righe = q.execute().data
-    campi = ["prenotazioni", "notti", "lordo", "commissioni", "netto", "pulizie",
-             "spese", "utile", "tassa_soggiorno"]
+    campi = ["prenotazioni", "notti", "lordo", "commissioni", "netto", "ritenute", "versato",
+             "pulizie", "spese", "utile", "tassa_soggiorno"]
     totale = {k: round(sum(float(r[k] or 0) for r in righe), 2) for k in campi}
     if totale["notti"]:
         totale["netto_per_notte"] = round(totale["netto"] / totale["notti"], 2)
@@ -245,7 +264,7 @@ def promemoria() -> dict:
     tasse di soggiorno da versare, doppie prenotazioni."""
     oggi = date.today()
     tra7 = (oggi + timedelta(days=7)).isoformat()
-    base = "id,check_in,check_out,nome_ospite,airbnb_alloggi(nome),airbnb_canali(nome)"
+    base = CAMPI_PRENOTAZIONE
     return {
         "alloggiati_da_inviare": db.table("airbnb_prenotazioni").select(base).eq("stato", "confermata")
             .eq("alloggiati_inviata", False).gte("check_in", (oggi - timedelta(days=2)).isoformat())
@@ -254,7 +273,7 @@ def promemoria() -> dict:
             .eq("avvisata", False).eq("fatta", False).lte("data", tra7).order("data").execute().data,
         "importi_mancanti": db.table("airbnb_prenotazioni").select(base).eq("stato", "confermata")
             .is_("netto", "null").lte("check_in", tra7).order("check_in").execute().data,
-        "tasse_soggiorno_da_versare": db.table("airbnb_prenotazioni").select(base + ",tassa_soggiorno")
+        "tasse_soggiorno_da_versare": db.table("airbnb_prenotazioni").select(base)
             .eq("stato", "confermata").eq("tassa_versata", False).gt("tassa_soggiorno", 0)
             .lt("check_out", oggi.isoformat()).execute().data,
         "doppie_prenotazioni": db.table("airbnb_v_sovrapposizioni").select("*").execute().data,
@@ -273,8 +292,96 @@ def alloggi() -> list[dict]:
     """Elenco degli alloggi (stanze) e dei canali collegati."""
     return (db.table("airbnb_alloggi")
               .select("id,nome,tipo,posti_letto,costo_pulizia_default,prezzo_base,prezzo_minimo,attivo,"
-                      "airbnb_canali(nome,commissione_pct,attivo,ultimo_sync)")
+                      "annuncio_airbnb,airbnb_canali(id,nome,ical_url,commissione_pct,ritenuta_pct,attivo,ultimo_sync)")
               .order("id").execute().data)
+
+
+@mcp.tool()
+def salva_alloggio(nome: str, id: int | None = None, tipo: str | None = None,
+                   posti_letto: int | None = None, costo_pulizia_default: float | None = None,
+                   prezzo_base: float | None = None, prezzo_minimo: float | None = None,
+                   annuncio_airbnb: str | None = None, attivo: bool | None = None) -> dict:
+    """Crea un alloggio (senza id) o ne modifica i dati (con id): costo pulizia, prezzi, nome annuncio."""
+    campi = {k: v for k, v in {
+        "nome": nome, "tipo": tipo, "posti_letto": posti_letto,
+        "costo_pulizia_default": costo_pulizia_default, "prezzo_base": prezzo_base,
+        "prezzo_minimo": prezzo_minimo, "annuncio_airbnb": annuncio_airbnb, "attivo": attivo,
+    }.items() if v is not None}
+    if id:
+        return db.table("airbnb_alloggi").update(campi).eq("id", id).execute().data[0]
+    return db.table("airbnb_alloggi").insert(campi).execute().data[0]
+
+
+@mcp.tool()
+def salva_canale(alloggio_id: int, nome: str, ical_url: str | None = None,
+                 commissione_pct: float | None = None, ritenuta_pct: float | None = None,
+                 attivo: bool | None = None) -> dict:
+    """Collega o modifica un calendario (airbnb, booking, diretto, altro) di un alloggio."""
+    campi = {k: v for k, v in {
+        "alloggio_id": alloggio_id, "nome": nome, "ical_url": ical_url,
+        "commissione_pct": commissione_pct, "ritenuta_pct": ritenuta_pct, "attivo": attivo,
+    }.items() if v is not None}
+    return db.table("airbnb_canali").upsert(campi, on_conflict="alloggio_id,nome").execute().data[0]
+
+
+@mcp.tool()
+def importa_csv_airbnb(testo: str, pulizie_passate_pagate: bool = True) -> dict:
+    """Importa il CSV "cronologia transazioni" di Airbnb: compila lordo, commissione, netto,
+    ritenuta, ospite e codice delle prenotazioni, e crea quelle passate che mancano.
+    pulizie_passate_pagate: segna come fatte e pagate le pulizie dei soggiorni già finiti."""
+    soggiorni = leggi_csv(testo)
+    alloggi_db = db.table("airbnb_alloggi").select("id,nome,annuncio_airbnb").eq("attivo", True).execute().data
+    canali_db = db.table("airbnb_canali").select("id,alloggio_id").eq("nome", "airbnb").execute().data
+    oggi = date.today()
+    esito = {"soggiorni": len(soggiorni), "aggiornate": 0, "create": 0, "senza_alloggio": [], "totale_versato": 0.0}
+
+    for s in soggiorni:
+        alloggio = next((a for a in alloggi_db if s["annuncio"] and a.get("annuncio_airbnb")
+                         and a["annuncio_airbnb"].strip().lower() == s["annuncio"].strip().lower()), None)
+        if not alloggio and len(alloggi_db) == 1:
+            alloggio = alloggi_db[0]
+        if not alloggio:
+            esito["senza_alloggio"].append(f"{s['annuncio']} {s['check_in']}")
+            continue
+        canale_id = next((c["id"] for c in canali_db if c["alloggio_id"] == alloggio["id"]), None)
+        ci, co = s["check_in"].isoformat(), s["check_out"].isoformat()
+
+        esistente = None
+        if s["codice"]:
+            r = db.table("airbnb_prenotazioni").select("id,nome_ospite,ospiti").eq("codice", s["codice"]).execute().data
+            esistente = r[0] if r else None
+        if not esistente:
+            r = (db.table("airbnb_prenotazioni").select("id,nome_ospite,ospiti")
+                   .eq("alloggio_id", alloggio["id"]).eq("check_in", ci).eq("check_out", co)
+                   .neq("stato", "cancellata").execute().data)
+            esistente = r[0] if r else None
+
+        campi = {"importo_lordo": s["importo_lordo"], "commissione": s["commissione"],
+                 "netto": s["netto"], "ritenuta": s["ritenuta"]}
+        if s["codice"]:
+            campi["codice"] = s["codice"]
+        if s["tassa_soggiorno"]:
+            campi.update(tassa_soggiorno=s["tassa_soggiorno"], tassa_versata=True)  # versata da Airbnb
+        if esistente:
+            if not esistente.get("nome_ospite") and s["nome_ospite"]:
+                campi["nome_ospite"] = s["nome_ospite"]
+            if not esistente.get("ospiti") and s["ospiti"]:
+                campi["ospiti"] = s["ospiti"]
+            pid = db.table("airbnb_prenotazioni").update(campi).eq("id", esistente["id"]).execute().data[0]["id"]
+            esito["aggiornate"] += 1
+        else:
+            campi.update(alloggio_id=alloggio["id"], canale_id=canale_id, check_in=ci, check_out=co,
+                         stato="confermata", nome_ospite=s["nome_ospite"], ospiti=s["ospiti"],
+                         uid_ical="csv-" + (s["codice"] or f"{ci}-{co}"),
+                         alloggiati_inviata=s["check_out"] < oggi)
+            pid = db.table("airbnb_prenotazioni").insert(campi).execute().data[0]["id"]
+            esito["create"] += 1
+        if pulizie_passate_pagate and s["check_out"] < oggi:
+            db.table("airbnb_pulizie").update({"fatta": True, "pagata": True, "avvisata": True}).eq("prenotazione_id", pid).execute()
+        esito["totale_versato"] += s["versato"]
+
+    esito["totale_versato"] = round(esito["totale_versato"], 2)
+    return esito
 
 
 # ---------------------------------------------------------------- PWA e API
@@ -313,7 +420,7 @@ ROTTE_API = {
     ("POST", "/api/prenotazioni/{id:int}"): lambda r, b: aggiorna_prenotazione(
         id=r.path_params["id"], **_num(b, "importo_lordo", "netto", "commissione", "ospiti",
                                        "nome_ospite", "tassa_soggiorno", "alloggiati_inviata",
-                                       "tassa_versata", "note")),
+                                       "tassa_versata", "note", "ritenuta")),
     ("GET", "/api/pulizie"): lambda r, b: pulizie(solo_da_fare=r.query_params.get("da_pagare") != "1"),
     ("POST", "/api/pulizie/{id:int}"): lambda r, b: aggiorna_pulizia(
         id=r.path_params["id"], **_num(b, "avvisata", "fatta", "pagata", "costo", "note")),
@@ -324,6 +431,13 @@ ROTTE_API = {
     ("GET", "/api/riepilogo"): lambda r, b: riepilogo(
         mese=r.query_params.get("mese"),
         anno=int(r.query_params["anno"]) if r.query_params.get("anno") else None),
+    ("POST", "/api/alloggi"): lambda r, b: salva_alloggio(**_num(
+        b, "id", "nome", "tipo", "posti_letto", "costo_pulizia_default", "prezzo_base",
+        "prezzo_minimo", "annuncio_airbnb", "attivo")),
+    ("POST", "/api/canali"): lambda r, b: salva_canale(**_num(
+        b, "alloggio_id", "nome", "ical_url", "commissione_pct", "ritenuta_pct", "attivo")),
+    ("POST", "/api/importa_csv"): lambda r, b: importa_csv_airbnb(
+        testo=b.get("testo", ""), pulizie_passate_pagate=b.get("pulizie_passate_pagate", True)),
     ("GET", "/api/liberi"): lambda r, b: calendario_libero(giorni=int(r.query_params.get("giorni", 60))),
 }
 for (metodo, percorso), funzione in ROTTE_API.items():

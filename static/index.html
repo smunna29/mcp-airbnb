@@ -104,12 +104,14 @@
   <section id="v-oggi"></section>
   <section id="v-cal" hidden></section>
   <section id="v-conti" hidden></section>
+  <section id="v-imp" hidden></section>
 </main>
 
 <nav>
   <button data-v="oggi" class="on"><span>☀︎</span>Oggi</button>
   <button data-v="cal"><span>▦</span>Calendario</button>
   <button data-v="conti"><span>€</span>Conti</button>
+  <button data-v="imp"><span>⚙︎</span>Impostazioni</button>
 </nav>
 
 <div class="sheet-bg" id="sheetBg"></div>
@@ -165,8 +167,8 @@ $('#pwd').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnLogin
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   vista = b.dataset.v;
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
-  ['oggi', 'cal', 'conti'].forEach(v => $('#v-' + v).hidden = v !== vista);
-  $('#titolo').textContent = { oggi: 'Oggi', cal: 'Calendario', conti: 'Conti' }[vista];
+  ['oggi', 'cal', 'conti', 'imp'].forEach(v => $('#v-' + v).hidden = v !== vista);
+  $('#titolo').textContent = { oggi: 'Oggi', cal: 'Calendario', conti: 'Conti', imp: 'Impostazioni' }[vista];
   render();
 });
 
@@ -179,7 +181,7 @@ $('#btnSync').onclick = async () => {
   } finally { $('#btnSync').disabled = false; }
 };
 
-function render() { ({ oggi: renderOggi, cal: renderCal, conti: renderConti })[vista]().catch(() => {}); }
+function render() { ({ oggi: renderOggi, cal: renderCal, conti: renderConti, imp: renderImp })[vista]().catch(() => {}); }
 
 /* ------------------------------------------------------------ OGGI */
 async function renderOggi() {
@@ -205,7 +207,7 @@ async function renderOggi() {
 
 function rigaPren(p) {
   const c = canale(p);
-  const stato = p.netto == null ? '<span class="pill warn">importi?</span>' : `<strong>${eur(p.netto)}</strong>`;
+  const stato = p.netto == null ? '<span class="pill warn">importi?</span>' : `<strong>${eur(p.netto - (p.ritenuta || 0))}</strong>`;
   return `<div class="row tap" onclick="editPren(${p.id})">
     <div>${fdata(p.check_in)} → ${fdata(p.check_out)}
       <div class="sub"><span class="pill ${c}">${c}</span> ${p.notti} nott${p.notti === 1 ? 'e' : 'i'}${p.nome_ospite ? ' · ' + esc(p.nome_ospite) : ''}${alloggio(p) ? ' · ' + esc(alloggio(p)) : ''}</div>
@@ -267,10 +269,10 @@ async function renderConti() {
     : new Date(contiMese + '-15').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
   const perMese = contiModo === 'anno' && rie.righe.length ? `
     <div class="card"><h2>Mese per mese</h2><table>
-      <tr><th>Mese</th><th>Notti</th><th>Netto</th><th>Costi</th><th>Utile</th></tr>
+      <tr><th>Mese</th><th>Notti</th><th>Versato</th><th>Costi</th><th>Utile</th></tr>
       ${rie.righe.slice().sort((a, b) => a.mese.localeCompare(b.mese)).map(r => `<tr>
         <td>${new Date(r.mese + 'T12:00:00').toLocaleDateString('it-IT', { month: 'short' })}${rie.righe.some(x => x.alloggio !== r.alloggio) ? ' · ' + esc(r.alloggio) : ''}</td>
-        <td>${r.notti}</td><td>${eur(r.netto)}</td><td>${eur(+r.pulizie + +r.spese)}</td>
+        <td>${r.notti}</td><td>${eur(r.versato)}</td><td>${eur(+r.pulizie + +r.spese)}</td>
         <td class="${r.utile < 0 ? 'neg' : 'pos'}">${eur(r.utile)}</td></tr>`).join('')}
     </table></div>` : '';
   const speseHtml = contiModo === 'mese' ? `
@@ -294,17 +296,26 @@ async function renderConti() {
         <button class="${contiModo === 'mese' ? 'on' : ''}" onclick="contiModo='mese';renderConti()">Mese</button>
         <button class="${contiModo === 'anno' ? 'on' : ''}" onclick="contiModo='anno';renderConti()">Anno</button></div></div>
       <div class="stats">
-        <div class="stat big"><div class="v ${t.utile < 0 ? 'neg' : 'pos'}">${eur(t.utile)}</div><div class="l">Utile (netto − pulizie − spese)</div></div>
-        <div class="stat"><div class="v">${eur(t.netto)}</div><div class="l">Netto incassato</div></div>
-        <div class="stat"><div class="v">${eur(t.lordo)}</div><div class="l">Pagato dagli ospiti</div></div>
+        <div class="stat big"><div class="v ${t.utile < 0 ? 'neg' : 'pos'}">${eur(t.utile)}</div><div class="l">Utile (versato in banca − pulizie − spese)</div></div>
+        <div class="stat"><div class="v">${eur(t.versato)}</div><div class="l">Versato in banca</div></div>
+        <div class="stat"><div class="v">${eur(t.lordo)}</div><div class="l">Lordo</div></div>
+        <div class="stat"><div class="v">${eur(t.ritenute)}</div><div class="l">Ritenuta fiscale</div></div>
         <div class="stat"><div class="v">${eur(t.pulizie)}</div><div class="l">Pulizie</div></div>
         <div class="stat"><div class="v">${eur(t.spese)}</div><div class="l">Spese</div></div>
         <div class="stat"><div class="v">${t.notti}</div><div class="l">Notti · ${t.prenotazioni} soggiorni</div></div>
-        <div class="stat"><div class="v">${t.netto_per_notte ? eur(t.netto_per_notte) : '—'}</div><div class="l">Netto per notte</div></div>
+        <div class="stat"><div class="v">${t.notti ? eur(t.versato / t.notti) : '—'}</div><div class="l">Versato per notte</div></div>
         <div class="stat"><div class="v">${eur(t.commissioni)}</div><div class="l">Commissioni</div></div>
         <div class="stat"><div class="v">${eur(t.tassa_soggiorno)}</div><div class="l">Tassa di soggiorno</div></div>
       </div>
-    </div>${perMese}${speseHtml}${pulHtml}`;
+    </div>${perMese}${speseHtml}${pulHtml}
+    <div class="card"><h2>Guadagni da Airbnb</h2>
+      <div class="sub" style="color:var(--muted);font-size:13px">Scarica da Airbnb il CSV della cronologia transazioni e caricalo qui:
+        importi, commissioni, ritenuta e ospiti si compilano da soli.</div>
+      <label class="check"><input type="checkbox" id="csvPul" checked> Segna come fatte e pagate le pulizie dei soggiorni già finiti</label>
+      <div class="actions"><input type="file" id="csvFile" accept=".csv,text/csv" hidden>
+        <button onclick="$('#csvFile').click()">Importa CSV Airbnb</button></div>
+    </div>`;
+  $('#csvFile').onchange = importaCsv;
 }
 function spostaConti(n) {
   const [y, m] = contiMese.split('-').map(Number);
@@ -312,7 +323,77 @@ function spostaConti(n) {
   contiMese = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   renderConti();
 }
+async function importaCsv(e) {
+  const f = e.target.files[0]; if (!f) return;
+  toast('Importazione in corso…');
+  const testo = await f.text();
+  const r = await api('/api/importa_csv', { testo, pulizie_passate_pagate: $('#csvPul').checked });
+  toast(`${r.soggiorni} soggiorni · ${r.aggiornate} aggiornati · ${r.create} aggiunti · versato ${eur(r.totale_versato)}`);
+  if (r.senza_alloggio?.length) alert('Non abbinati a nessuna stanza:\n' + r.senza_alloggio.join('\n') + '\n\nIn Impostazioni scrivi il nome dell\'annuncio Airbnb nella stanza giusta.');
+  renderConti();
+}
 async function eliminaSpesa(id) { if (!confirm('Eliminare questa spesa?')) return; await api(`/api/spese/${id}/elimina`, {}); toast('Eliminata'); renderConti(); }
+
+/* ------------------------------------------------------------ IMPOSTAZIONI */
+let alloggiCache = [];
+async function renderImp() {
+  alloggiCache = await api('/api/alloggi');
+  const nomiCanali = { airbnb: 'Airbnb', booking: 'Booking', diretto: 'Diretto', altro: 'Altro' };
+  $('#v-imp').innerHTML = alloggiCache.map(a => `
+    <div class="card">
+      <h2 style="color:var(--text);font-size:17px">${esc(a.nome)}${a.attivo ? '' : ' <span class="pill">non attivo</span>'}</h2>
+      <div class="two">
+        <div><label>Nome</label><input id="a_nome_${a.id}" value="${esc(a.nome)}"></div>
+        <div><label>Costo pulizia €</label><input id="a_pul_${a.id}" inputmode="decimal" value="${a.costo_pulizia_default ?? ''}"></div>
+      </div>
+      <div class="two">
+        <div><label>Prezzo base a notte €</label><input id="a_pb_${a.id}" inputmode="decimal" value="${a.prezzo_base ?? ''}"></div>
+        <div><label>Prezzo minimo €</label><input id="a_pm_${a.id}" inputmode="decimal" value="${a.prezzo_minimo ?? ''}"></div>
+      </div>
+      <label>Nome dell'annuncio su Airbnb (serve per il CSV con più stanze)</label>
+      <input id="a_ann_${a.id}" value="${esc(a.annuncio_airbnb)}" placeholder="es. Casa Vacanze a Trapani">
+      <div class="actions"><button onclick="salvaAlloggio(${a.id})">Salva stanza</button></div>
+
+      ${(a.airbnb_canali || []).map(c => `
+        <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:6px">
+          <div class="row" style="border:0"><strong><span class="pill ${c.nome}">${nomiCanali[c.nome] || c.nome}</span></strong>
+            <span class="sub">${c.ultimo_sync ? 'sincronizzato ' + new Date(c.ultimo_sync).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' }) : 'mai sincronizzato'}</span></div>
+          <label>Link calendario iCal (esporta calendario)</label>
+          <input id="c_url_${c.id}" value="${esc(c.ical_url && c.ical_url.startsWith('http') ? c.ical_url : '')}" placeholder="https://www.airbnb.it/calendar/ical/....ics">
+          <div class="two">
+            <div><label>Commissione %</label><input id="c_com_${c.id}" inputmode="decimal" value="${c.commissione_pct ?? ''}"></div>
+            <div><label>Ritenuta fiscale %</label><input id="c_rit_${c.id}" inputmode="decimal" value="${c.ritenuta_pct ?? ''}"></div>
+          </div>
+          <label class="check"><input type="checkbox" id="c_att_${c.id}" ${c.attivo ? 'checked' : ''}> Attivo</label>
+          <div class="actions"><button onclick="salvaCanale(${a.id},${c.id},'${c.nome}')">Salva ${nomiCanali[c.nome] || c.nome}</button></div>
+        </div>`).join('')}
+      ${['airbnb', 'booking'].filter(n => !(a.airbnb_canali || []).some(c => c.nome === n)).map(n =>
+        `<div class="actions"><button class="ghost" onclick="aggiungiCanale(${a.id},'${n}')">+ Collega ${nomiCanali[n]}</button></div>`).join('')}
+    </div>`).join('') + `
+    <div style="text-align:center;margin:8px 0 16px"><button class="ghost" onclick="nuovoAlloggio()">+ Aggiungi stanza</button></div>
+    <div style="text-align:center;margin-bottom:16px"><button class="ghost small" onclick="localStorage.removeItem('airbnb_pwd');location.reload()">Esci</button></div>`;
+}
+async function salvaAlloggio(id) {
+  await api('/api/alloggi', { id, nome: val('a_nome_' + id), costo_pulizia_default: numOrEmpty('a_pul_' + id),
+    prezzo_base: numOrEmpty('a_pb_' + id), prezzo_minimo: numOrEmpty('a_pm_' + id), annuncio_airbnb: val('a_ann_' + id) });
+  toast('Stanza salvata'); renderImp();
+}
+async function salvaCanale(alloggio_id, id, nome) {
+  const url = val('c_url_' + id);
+  if (url && !url.startsWith('http')) return toast('Il link deve iniziare con https://');
+  await api('/api/canali', { alloggio_id, nome, ical_url: url, commissione_pct: numOrEmpty('c_com_' + id),
+    ritenuta_pct: numOrEmpty('c_rit_' + id), attivo: $('#c_att_' + id).checked });
+  toast('Salvato. Premi Sincronizza per aggiornare il calendario'); renderImp();
+}
+async function aggiungiCanale(alloggio_id, nome) {
+  const pred = { airbnb: { commissione_pct: 18.9, ritenuta_pct: 21 }, booking: { commissione_pct: 15, ritenuta_pct: 0 } }[nome];
+  await api('/api/canali', { alloggio_id, nome, ...pred, attivo: true });
+  toast('Aggiunto: incolla il link iCal e salva'); renderImp();
+}
+async function nuovoAlloggio() {
+  const nome = prompt('Nome della nuova stanza (es. Stanza 2)'); if (!nome) return;
+  await api('/api/alloggi', { nome }); toast('Stanza aggiunta'); renderImp();
+}
 
 /* ------------------------------------------------------------ SCHEDE */
 function apri(html) { $('#sheet').innerHTML = html; $('#sheet').style.display = 'block'; $('#sheetBg').style.display = 'block'; }
@@ -325,16 +406,20 @@ function editPren(id) {
   const p = cache.prenotazioni[id]; if (!p) return;
   apri(`
     <h3>${fdata(p.check_in)} → ${fdata(p.check_out)}</h3>
-    <div class="sub" style="color:var(--muted)"><span class="pill ${canale(p)}">${canale(p)}</span> ${p.notti} notti ${p.note ? '· ' + esc(p.note) : ''}</div>
+    <div class="sub" style="color:var(--muted)"><span class="pill ${canale(p)}">${canale(p)}</span> ${p.notti} notti${p.codice ? ' · ' + esc(p.codice) : ''}</div>
     <div class="two">
       <div><label>Ospite</label><input id="f_nome" value="${esc(p.nome_ospite)}"></div>
       <div><label>N. ospiti</label><input id="f_osp" inputmode="numeric" value="${p.ospiti ?? ''}"></div>
     </div>
     <div class="two">
-      <div><label>Pagato dall'ospite €</label><input id="f_lordo" inputmode="decimal" value="${p.importo_lordo ?? ''}"></div>
-      <div><label>Netto ricevuto €</label><input id="f_netto" inputmode="decimal" value="${p.netto ?? ''}"></div>
+      <div><label>Lordo €</label><input id="f_lordo" inputmode="decimal" value="${p.importo_lordo ?? ''}"></div>
+      <div><label>Netto dopo commissione €</label><input id="f_netto" inputmode="decimal" value="${p.netto ?? ''}"></div>
     </div>
-    <div class="sub" style="color:var(--muted);font-size:12px;margin-top:4px">Se inserisci solo il lordo, netto e commissione vengono calcolati.</div>
+    <div class="two">
+      <div><label>Ritenuta fiscale €</label><input id="f_rit" inputmode="decimal" value="${p.ritenuta ?? ''}"></div>
+      <div><label>Versato in banca</label><input disabled value="${p.netto != null ? eur(p.netto - (p.ritenuta || 0)) : '—'}"></div>
+    </div>
+    <div class="sub" style="color:var(--muted);font-size:12px;margin-top:4px">Se inserisci solo il lordo, commissione, netto e ritenuta vengono calcolati. Con il CSV di Airbnb si compilano da soli.</div>
     <label>Tassa di soggiorno €</label><input id="f_tassa" inputmode="decimal" value="${p.tassa_soggiorno ?? ''}">
     <label class="check"><input type="checkbox" id="f_all" ${p.alloggiati_inviata ? 'checked' : ''}> Schedina Alloggiati inviata</label>
     <label class="check"><input type="checkbox" id="f_tv" ${p.tassa_versata ? 'checked' : ''}> Tassa di soggiorno versata</label>
@@ -348,6 +433,8 @@ async function salvaPren(id) {
     nome_ospite: val('f_nome'), ospiti: numOrEmpty('f_osp'), tassa_soggiorno: numOrEmpty('f_tassa'),
     alloggiati_inviata: $('#f_all').checked, tassa_versata: $('#f_tv').checked, note: val('f_note'),
   };
+  const rit = numOrEmpty('f_rit');
+  if (rit !== '' && rit !== p.ritenuta) campi.ritenuta = rit;
   if (lordo !== '' && lordo !== p.importo_lordo) campi.importo_lordo = lordo;   // solo lordo nuovo: il server calcola netto e commissione
   if (netto !== '' && netto !== p.netto) {
     campi.netto = netto;
