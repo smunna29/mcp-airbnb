@@ -65,7 +65,8 @@ def sincronizza() -> dict:
     oggi = date.today()
     canali = (db.table("airbnb_canali").select("id,nome,ical_url,alloggio_id")
                 .eq("attivo", True).execute().data)
-    esito = {"canali": 0, "nuove_o_aggiornate": 0, "cancellate": 0, "errori": []}
+    esito = {"canali": 0, "nuove_o_aggiornate": 0, "cancellate": 0, "doppioni_ignorati": 0, "errori": []}
+    canali.sort(key=lambda c: c["nome"] != "airbnb")  # Airbnb per primo: gli altri si confrontano con lui
     for c in canali:
         url = c.get("ical_url") or ""
         if not url.startswith("http"):
@@ -81,6 +82,13 @@ def sincronizza() -> dict:
         # Prenotazioni create dall'import CSV (uid "csv-..."): si agganciano all'evento iCal
         da_csv = (db.table("airbnb_prenotazioni").select("id,codice,check_in,check_out")
                     .eq("canale_id", c["id"]).like("uid_ical", "csv-%").execute().data)
+
+        # Date già occupate da prenotazioni di ALTRI canali sulla stessa stanza.
+        # Se Booking riesporta il calendario Airbnb importato, quegli eventi non vanno contati due volte.
+        altre = [] if c["nome"] == "airbnb" else (
+            db.table("airbnb_prenotazioni").select("check_in,check_out")
+              .eq("alloggio_id", c["alloggio_id"]).neq("canale_id", c["id"])
+              .eq("stato", "confermata").execute().data)
 
         visti = set()
         for ev in eventi:
@@ -100,6 +108,11 @@ def sincronizza() -> dict:
                 "check_out": ev["check_out"].isoformat(),
                 "stato": classifica_evento(ev, c["nome"]),
             }
+            ci, co = ev["check_in"].isoformat(), ev["check_out"].isoformat()
+            if riga["stato"] == "confermata" and any(
+                    str(a["check_in"])[:10] <= ci and co <= str(a["check_out"])[:10] for a in altre):
+                riga["stato"] = "bloccata"  # stesse date di una prenotazione già presente da un altro canale
+                esito["doppioni_ignorati"] += 1
             if codice:
                 riga["codice"] = codice
             # Gli importi inseriti a mano o dal CSV non vengono toccati: l'upsert aggiorna solo questi campi

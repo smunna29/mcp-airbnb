@@ -176,7 +176,7 @@ $('#btnSync').onclick = async () => {
   $('#btnSync').disabled = true;
   try {
     const e = await api('/api/sync', {});
-    toast(e.errori?.length ? 'Errore: ' + e.errori[0] : `Aggiornato · ${e.nuove_o_aggiornate} eventi` + (e.cancellate ? ` · ${e.cancellate} cancellate` : ''));
+    toast(e.errori?.length ? 'Errore: ' + e.errori[0] : `Aggiornato · ${e.nuove_o_aggiornate} eventi` + (e.cancellate ? ` · ${e.cancellate} cancellate` : '') + (e.doppioni_ignorati ? ` · ${e.doppioni_ignorati} doppioni ignorati` : ''));
     render();
   } finally { $('#btnSync').disabled = false; }
 };
