@@ -18,6 +18,8 @@ create table if not exists airbnb_alloggi (
   prezzo_base             numeric(10,2),                  -- prezzo per notte di riferimento
   prezzo_minimo           numeric(10,2),                  -- sotto questo non conviene
   annuncio_airbnb         text,                           -- nome dell'annuncio nel CSV di Airbnb
+  tassa_tariffa           numeric(6,2) not null default 0,  -- imposta di soggiorno per persona per notte
+  tassa_max_notti         int,                            -- notti massime tassate (NULL = nessun limite)
   attivo                  boolean not null default true,
   note                    text,
   created_at              timestamptz not null default now()
@@ -55,6 +57,8 @@ create table if not exists airbnb_prenotazioni (
   check_out           date not null,
   notti               int generated always as (check_out - check_in) stored,
   ospiti              int,
+  adulti              int,                                -- ospiti soggetti alla tassa di soggiorno
+  prenotata_il        date,                               -- data in cui l'ospite ha prenotato
   nome_ospite         text,
   stato               text not null default 'confermata'
                       check (stato in ('confermata', 'cancellata', 'bloccata')),

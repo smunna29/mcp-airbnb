@@ -192,7 +192,10 @@ async function renderOggi() {
   pm.alloggiati_da_inviare.forEach(p => todo.push(`<div class="row"><div>Schedina Alloggiati<div class="sub">Arrivo ${fdata(p.check_in)}${p.nome_ospite ? ' · ' + esc(p.nome_ospite) : ''}</div></div><button class="small" onclick="setPren(${p.id},{alloggiati_inviata:true})">Inviata</button></div>`));
   pm.pulizie_da_avvisare.forEach(c => todo.push(`<div class="row"><div>Avvisare la signora<div class="sub">Pulizia ${fdata(c.data)}</div></div><button class="small" onclick="setPul(${c.id},{avvisata:true})">Avvisata</button></div>`));
   pm.importi_mancanti.forEach(p => { cache.prenotazioni[p.id] = p; todo.push(`<div class="row tap" onclick="editPren(${p.id})"><div>Inserisci importi<div class="sub">${fdata(p.check_in)} → ${fdata(p.check_out)}</div></div><span class="pill">Apri</span></div>`); });
-  pm.tasse_soggiorno_da_versare.forEach(p => todo.push(`<div class="row"><div>Tassa di soggiorno ${eur(p.tassa_soggiorno)}<div class="sub">Soggiorno del ${fdata(p.check_in)}</div></div><button class="small" onclick="setPren(${p.id},{tassa_versata:true})">Versata</button></div>`));
+  const tv = pm.tasse_soggiorno_da_versare;
+  if (tv.length) todo.push(`<div class="row"><div>Tassa di soggiorno da versare: <strong>${eur(tv.reduce((s, p) => s + +p.tassa_soggiorno, 0))}</strong>
+    <div class="sub">${tv.length} soggiorn${tv.length === 1 ? 'o finito' : 'i finiti'}, dal ${fdata(tv.map(p => p.check_in).sort()[0])}</div></div>
+    <button class="small" onclick="tassaVersata()">Versata</button></div>`);
 
   const arrivi = pren.slice(0, 8).map(p => rigaPren(p)).join('') || '<div class="empty">Nessuna prenotazione nei prossimi 60 giorni.</div>';
   const buchi = liberi.filter(b => b.notti <= 3 && b.dal !== oggiISO()).map(b =>
@@ -214,6 +217,11 @@ function rigaPren(p) {
     </div>${stato}</div>`;
 }
 
+async function tassaVersata() {
+  const fino = prompt('Segno come versata la tassa dei soggiorni finiti fino al (AAAA-MM-GG):', oggiISO()); if (!fino) return;
+  const r = await api('/api/tassa/versata', { fino_al: fino });
+  toast(`Versata: ${eur(r.totale)} · ${r.soggiorni} soggiorni`); render();
+}
 async function setPren(id, campi) { await api('/api/prenotazioni/' + id, campi); toast('Salvato'); render(); }
 async function setPul(id, campi) { await api('/api/pulizie/' + id, campi); toast('Salvato'); render(); }
 
@@ -251,7 +259,31 @@ async function renderCal() {
       <div class="sub" style="margin-top:10px;color:var(--muted);font-size:13px">
         Occupazione ${Math.round(notti / ultimo.getDate() * 100)}% · ${notti} notti su ${ultimo.getDate()} · ● pulizia · ▸ arrivo</div>
     </div>
-    <div class="card"><h2>Soggiorni del mese</h2>${conf.map(rigaPren).join('') || '<div class="empty">Nessuno.</div>'}</div>`;
+    <div class="card"><h2>Soggiorni del mese</h2>${conf.map(rigaPren).join('') || '<div class="empty">Nessuno.</div>'}</div>
+    <div id="prezzi"></div>`;
+  renderPrezzi().catch(() => {});
+}
+async function renderPrezzi() {
+  const s = await api('/api/prezzi');
+  const pct = v => v == null ? '—' : v + '%';
+  $('#prezzi').innerHTML = `
+    <div class="card"><h2>Suggerimenti di prezzo</h2>
+      ${s.consigli.map(c => `<div class="row"><div>💡 ${esc(c)}</div></div>`).join('')}
+    </div>
+    <div class="card"><h2>Prossimi mesi</h2><table>
+      <tr><th>Mese</th><th>Libere</th><th>Occupaz.</th><th>Anno scorso</th><th>Prezzo storico</th></tr>
+      ${s.prossimi.map(x => `<tr><td>${x.nome} ${x.mese.slice(0, 4)}</td><td>${x.notti_libere}/${x.notti_da_vendere}</td>
+        <td>${pct(x.occupazione)}</td><td>${pct(x.occupazione_storica)}</td><td>${x.prezzo_storico ? eur(x.prezzo_storico) : '—'}</td></tr>`).join('')}
+    </table></div>
+    <div class="card"><h2>Storico per mese</h2><table>
+      <tr><th>Mese</th><th>Occupaz.</th><th>Lordo/notte</th><th>In banca/notte</th><th>Anticipo</th></tr>
+      ${s.mesi.map(x => `<tr><td>${x.nome}</td><td>${pct(x.occupazione)}</td><td>${x.prezzo_notte ? eur(x.prezzo_notte) : '—'}</td>
+        <td>${x.versato_notte ? eur(x.versato_notte) : '—'}</td><td>${x.anticipo_giorni != null ? x.anticipo_giorni + ' gg' : '—'}</td></tr>`).join('')}
+    </table>
+    <div class="sub" style="color:var(--muted);font-size:13px;margin-top:8px">
+      Prezzo medio ${s.prezzo_medio_notte ? eur(s.prezzo_medio_notte) : '—'}/notte · soggiorno medio ${s.durata_media ?? '—'} notti.
+      ${Object.keys(s.pareggio).length ? `<br>Prezzo minimo per coprire la pulizia: ${Object.entries(s.pareggio).map(([n, v]) => `${eur(v)} (${n} nott${n == 1 ? 'e' : 'i'})`).join(' · ')}` : ''}
+    </div></div>`;
 }
 function spostaMese(n) { calMese.setMonth(calMese.getMonth() + n); renderCal(); }
 
@@ -312,8 +344,14 @@ async function renderConti() {
       <div class="sub" style="color:var(--muted);font-size:13px">Scarica da Airbnb il CSV della cronologia transazioni e caricalo qui:
         importi, commissioni, ritenuta e ospiti si compilano da soli.</div>
       <label class="check"><input type="checkbox" id="csvPul" checked> Segna come fatte e pagate le pulizie dei soggiorni già finiti</label>
+      <label class="check"><input type="checkbox" id="csvTassa"> Segna come già versata la tassa di soggiorno dei soggiorni finiti</label>
       <div class="actions"><input type="file" id="csvFile" accept=".csv,text/csv" hidden>
         <button onclick="$('#csvFile').click()">Importa CSV Airbnb</button></div>
+    </div>
+    <div class="card"><h2>Per il commercialista</h2>
+      <div class="sub" style="color:var(--muted);font-size:13px">File Excel con tutti i soggiorni del ${anno}: lordo, commissioni, ritenute,
+        versato, tassa di soggiorno per mese, spese e totali.</div>
+      <div class="actions"><button onclick="scaricaExport(${anno})">Scarica riepilogo ${anno}</button></div>
     </div>`;
   $('#csvFile').onchange = importaCsv;
 }
@@ -327,10 +365,17 @@ async function importaCsv(e) {
   const f = e.target.files[0]; if (!f) return;
   toast('Importazione in corso…');
   const testo = await f.text();
-  const r = await api('/api/importa_csv', { testo, pulizie_passate_pagate: $('#csvPul').checked });
+  const r = await api('/api/importa_csv', { testo, pulizie_passate_pagate: $('#csvPul').checked, tassa_passata_versata: $('#csvTassa').checked });
   toast(`${r.soggiorni} soggiorni · ${r.aggiornate} aggiornati · ${r.create} aggiunti · versato ${eur(r.totale_versato)}`);
   if (r.senza_alloggio?.length) alert('Non abbinati a nessuna stanza:\n' + r.senza_alloggio.join('\n') + '\n\nIn Impostazioni scrivi il nome dell\'annuncio Airbnb nella stanza giusta.');
   renderConti();
+}
+async function scaricaExport(anno) {
+  const r = await fetch('/api/export?anno=' + anno, { headers: { 'X-App-Password': pwd } });
+  if (!r.ok) return toast('Errore nell\'esportazione');
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a'); a.href = url; a.download = `affitti-${anno}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 async function eliminaSpesa(id) { if (!confirm('Eliminare questa spesa?')) return; await api(`/api/spese/${id}/elimina`, {}); toast('Eliminata'); renderConti(); }
 
@@ -350,6 +395,11 @@ async function renderImp() {
         <div><label>Prezzo base a notte €</label><input id="a_pb_${a.id}" inputmode="decimal" value="${a.prezzo_base ?? ''}"></div>
         <div><label>Prezzo minimo €</label><input id="a_pm_${a.id}" inputmode="decimal" value="${a.prezzo_minimo ?? ''}"></div>
       </div>
+      <div class="two">
+        <div><label>Tassa soggiorno €/persona/notte</label><input id="a_tt_${a.id}" inputmode="decimal" value="${a.tassa_tariffa ?? ''}"></div>
+        <div><label>Notti massime tassate</label><input id="a_tm_${a.id}" inputmode="numeric" value="${a.tassa_max_notti ?? ''}" placeholder="nessun limite"></div>
+      </div>
+      <div class="sub" style="color:var(--muted);font-size:12px;margin-top:4px">Trapani: 3,00 € per case vacanza A/2, 3,50 € per A/7, 4,50 € per A/1, A/8, A/9. Verifica sul sito del Comune.</div>
       <label>Nome dell'annuncio su Airbnb (serve per il CSV con più stanze)</label>
       <input id="a_ann_${a.id}" value="${esc(a.annuncio_airbnb)}" placeholder="es. Casa Vacanze a Trapani">
       <div class="actions"><button onclick="salvaAlloggio(${a.id})">Salva stanza</button></div>
@@ -375,8 +425,13 @@ async function renderImp() {
 }
 async function salvaAlloggio(id) {
   await api('/api/alloggi', { id, nome: val('a_nome_' + id), costo_pulizia_default: numOrEmpty('a_pul_' + id),
-    prezzo_base: numOrEmpty('a_pb_' + id), prezzo_minimo: numOrEmpty('a_pm_' + id), annuncio_airbnb: val('a_ann_' + id) });
-  toast('Stanza salvata'); renderImp();
+    prezzo_base: numOrEmpty('a_pb_' + id), prezzo_minimo: numOrEmpty('a_pm_' + id), annuncio_airbnb: val('a_ann_' + id),
+    tassa_tariffa: numOrEmpty('a_tt_' + id), tassa_max_notti: val('a_tm_' + id) === '' ? 0 : numOrEmpty('a_tm_' + id) });
+  const a = alloggiCache.find(x => x.id === id);
+  if (+numOrEmpty('a_tt_' + id) !== +(a.tassa_tariffa || 0) && confirm('Tariffa cambiata: ricalcolo la tassa dei soggiorni non ancora versati?')) {
+    const r = await api('/api/tassa/ricalcola', {}); toast(`Tassa ricalcolata su ${r.ricalcolate} soggiorni`);
+  } else toast('Stanza salvata');
+  renderImp();
 }
 async function salvaCanale(alloggio_id, id, nome) {
   const url = val('c_url_' + id);
@@ -420,7 +475,11 @@ function editPren(id) {
       <div><label>Versato in banca</label><input disabled value="${p.netto != null ? eur(p.netto - (p.ritenuta || 0)) : '—'}"></div>
     </div>
     <div class="sub" style="color:var(--muted);font-size:12px;margin-top:4px">Se inserisci solo il lordo, commissione, netto e ritenuta vengono calcolati. Con il CSV di Airbnb si compilano da soli.</div>
-    <label>Tassa di soggiorno €</label><input id="f_tassa" inputmode="decimal" value="${p.tassa_soggiorno ?? ''}">
+    <div class="two">
+      <div><label>Adulti (pagano la tassa)</label><input id="f_ad" inputmode="numeric" value="${p.adulti ?? ''}"></div>
+      <div><label>Tassa di soggiorno €</label><input id="f_tassa" inputmode="decimal" value="${p.tassa_soggiorno ?? ''}"></div>
+    </div>
+    <div class="sub" style="color:var(--muted);font-size:12px;margin-top:4px">Cambiando gli adulti la tassa si ricalcola con la tariffa delle Impostazioni.</div>
     <label class="check"><input type="checkbox" id="f_all" ${p.alloggiati_inviata ? 'checked' : ''}> Schedina Alloggiati inviata</label>
     <label class="check"><input type="checkbox" id="f_tv" ${p.tassa_versata ? 'checked' : ''}> Tassa di soggiorno versata</label>
     <label>Note</label><textarea id="f_note" rows="2">${esc(p.note)}</textarea>
@@ -430,9 +489,12 @@ async function salvaPren(id) {
   const p = cache.prenotazioni[id];
   const lordo = numOrEmpty('f_lordo'), netto = numOrEmpty('f_netto');
   const campi = {
-    nome_ospite: val('f_nome'), ospiti: numOrEmpty('f_osp'), tassa_soggiorno: numOrEmpty('f_tassa'),
+    nome_ospite: val('f_nome'), ospiti: numOrEmpty('f_osp'),
     alloggiati_inviata: $('#f_all').checked, tassa_versata: $('#f_tv').checked, note: val('f_note'),
   };
+  const ad = numOrEmpty('f_ad'), tassa = numOrEmpty('f_tassa');
+  if (ad !== '' && ad !== p.adulti) campi.adulti = ad;                               // il server ricalcola la tassa
+  if (tassa !== '' && tassa !== +(p.tassa_soggiorno ?? -1)) campi.tassa_soggiorno = tassa; // tassa scritta a mano: vince
   const rit = numOrEmpty('f_rit');
   if (rit !== '' && rit !== p.ritenuta) campi.ritenuta = rit;
   if (lordo !== '' && lordo !== p.importo_lordo) campi.importo_lordo = lordo;   // solo lordo nuovo: il server calcola netto e commissione

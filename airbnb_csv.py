@@ -20,6 +20,7 @@ ALIAS = {
     "inizio": ["data di inizio", "start date"],
     "fine": ["data di fine", "end date"],
     "notti": ["notti", "nights"],
+    "prenotata": ["data di prenotazione", "booking date"],
     "ospite": ["ospite", "guest"],
     "adulti": ["adulti", "adults"],
     "bambini": ["bambini", "children"],
@@ -111,7 +112,8 @@ def leggi_csv(testo: str) -> list[dict]:
         chiave = (inizio, fine)
         g = gruppi.setdefault(chiave, {
             "annuncio": None, "check_in": inizio, "check_out": fine,
-            "codice": None, "nome_ospite": None, "ospiti": None, "notti": None,
+            "codice": None, "nome_ospite": None, "ospiti": None, "adulti": None, "notti": None,
+            "prenotata_il": None,
             "importo_lordo": 0.0, "commissione": 0.0, "netto": 0.0, "ritenuta": 0.0,
             "tassa_soggiorno": 0.0, "pulizia_ospite": 0.0, "righe": 0,
         })
@@ -132,6 +134,8 @@ def leggi_csv(testo: str) -> list[dict]:
             g["nome_ospite"] = g["nome_ospite"] or get(r, "ospite") or None
             ospiti = sum(int(_num(get(r, k))) for k in ("adulti", "bambini", "neonati"))
             g["ospiti"] = g["ospiti"] or (ospiti or None)
+            g["adulti"] = g["adulti"] or (int(_num(get(r, "adulti"))) or None)
+            g["prenotata_il"] = g["prenotata_il"] or _data(get(r, "prenotata"), fmt)
             g["notti"] = g["notti"] or (int(_num(get(r, "notti"))) or None)
         g["netto"] += importo  # prenotazione, rettifiche, risoluzioni
 
