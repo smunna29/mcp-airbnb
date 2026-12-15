@@ -1,0 +1,12 @@
+{
+  "name": "Airbnb · gestione stanza",
+  "short_name": "Airbnb",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f4f2",
+  "theme_color": "#e8564b",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

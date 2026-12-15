@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e8564b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Airbnb">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<title>Airbnb</title>
+<style>
+  :root {
+    --bg: #f6f4f2; --card: #fff; --text: #222; --muted: #77716c; --line: #e7e2de;
+    --accent: #e8564b; --accent-soft: #fde9e7; --ok: #2f8f5b; --ok-soft: #e3f3ea;
+    --warn: #b7791f; --warn-soft: #fbf0dc; --blocked: #cfc9c4; --booking: #2b6cb0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161413; --card: #211f1d; --text: #eee; --muted: #9c958f; --line: #34302d;
+      --accent-soft: #3a2220; --ok-soft: #1c3227; --warn-soft: #3a2f1a; --blocked: #4a4541; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); padding-bottom: calc(70px + env(safe-area-inset-bottom)); }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg); display: flex; align-items: center;
+           justify-content: space-between; padding: calc(12px + env(safe-area-inset-top)) 16px 10px; }
+  header h1 { margin: 0; font-size: 20px; }
+  main { padding: 0 12px; max-width: 640px; margin: 0 auto; }
+  .card { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 12px; border: 1px solid var(--line); }
+  .card h2 { margin: 0 0 10px; font-size: 15px; color: var(--muted); font-weight: 600; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .row:first-of-type { border-top: 0; }
+  .row .sub { color: var(--muted); font-size: 13px; }
+  .row.tap { cursor: pointer; }
+  .empty { color: var(--muted); font-size: 14px; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 8px 12px; cursor: pointer;
+           background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.ghost { background: transparent; color: var(--muted); }
+  button.small { padding: 5px 10px; font-size: 13px; }
+  .pill { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--line); color: var(--muted); }
+  .pill.airbnb { background: var(--accent-soft); color: var(--accent); }
+  .pill.booking { background: #e2ecf7; color: var(--booking); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); }
+  nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--card); border-top: 1px solid var(--line);
+        padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
+  nav button { flex: 1; background: none; color: var(--muted); border-radius: 0; padding: 10px 0 12px; font-size: 12px; }
+  nav button span { display: block; font-size: 20px; }
+  nav button.on { color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+  .grid .dow { text-align: center; font-size: 11px; color: var(--muted); padding-bottom: 4px; }
+  .day { aspect-ratio: 1; border-radius: 8px; background: var(--bg); display: flex; flex-direction: column;
+         align-items: center; justify-content: center; font-size: 13px; position: relative; cursor: default; }
+  .day.out { visibility: hidden; }
+  .day.today { outline: 2px solid var(--text); }
+  .day.occ { background: var(--accent); color: #fff; cursor: pointer; }
+  .day.occ.booking { background: var(--booking); }
+  .day.blk { background: var(--blocked); }
+  .day .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); position: absolute; bottom: 4px; }
+  .day.occ .dot { background: #fff; }
+  .day .in { position: absolute; top: 2px; left: 4px; font-size: 9px; }
+  .monthnav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .monthnav strong { text-transform: capitalize; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat { background: var(--bg); border-radius: 10px; padding: 10px; }
+  .stat .v { font-size: 20px; font-weight: 700; }
+  .stat .l { font-size: 12px; color: var(--muted); }
+  .stat.big { grid-column: span 2; }
+  .stat.big .v { font-size: 28px; }
+  .neg { color: var(--accent); } .pos { color: var(--ok); }
+  .seg { display: inline-flex; background: var(--bg); border-radius: 10px; padding: 3px; }
+  .seg button { background: none; color: var(--muted); padding: 5px 12px; }
+  .seg button.on { background: var(--card); color: var(--text); }
+  .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 10; display: none; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-radius: 18px 18px 0 0; z-index: 11;
+           padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); max-height: 88vh; overflow: auto; display: none;
+           max-width: 640px; margin: 0 auto; }
+  .sheet h3 { margin: 0 0 4px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  input, select, textarea { width: 100%; font: inherit; padding: 10px; border-radius: 10px; border: 1px solid var(--line);
+                            background: var(--bg); color: var(--text); }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--text); font-size: 15px; }
+  .check input { width: auto; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: var(--text); color: var(--bg);
+           padding: 10px 16px; border-radius: 10px; z-index: 20; display: none; font-size: 14px; }
+  #login { position: fixed; inset: 0; background: var(--bg); z-index: 30; display: none; align-items: center; justify-content: center; padding: 24px; }
+  #login .card { width: 100%; max-width: 360px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td, th { padding: 6px 4px; text-align: right; border-top: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; border-top: 0; }
+  td:first-child, th:first-child { text-align: left; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="titolo">Oggi</h1>
+  <button class="small" id="btnSync" title="Aggiorna dal calendario Airbnb">↻ Sincronizza</button>
+</header>
+
+<main>
+  <section id="v-oggi"></section>
+  <section id="v-cal" hidden></section>
+  <section id="v-conti" hidden></section>
+</main>
+
+<nav>
+  <button data-v="oggi" class="on"><span>☀︎</span>Oggi</button>
+  <button data-v="cal"><span>▦</span>Calendario</button>
+  <button data-v="conti"><span>€</span>Conti</button>
+</nav>
+
+<div class="sheet-bg" id="sheetBg"></div>
+<div class="sheet" id="sheet"></div>
+<div class="toast" id="toast"></div>
+
+<div id="login">
+  <div class="card">
+    <h2 style="color:var(--text);font-size:18px">Airbnb</h2>
+    <label for="pwd">Password</label>
+    <input id="pwd" type="password" autocomplete="current-password">
+    <div class="actions"><button class="primary" id="btnLogin">Entra</button></div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const eur = v => (v == null || v === '') ? '—' : Number(v).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
+const ymd = d => d.toISOString().slice(0, 10);
+const oggiISO = () => ymd(new Date(Date.now() - new Date().getTimezoneOffset() * 60000));
+const fdata = s => new Date(s + 'T12:00:00').toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const canale = p => p.airbnb_canali?.nome || 'diretto';
+const alloggio = p => p.airbnb_alloggi?.nome || '';
+let pwd = localStorage.getItem('airbnb_pwd') || '';
+let vista = 'oggi';
+let calMese = new Date(); calMese.setDate(1);
+let contiMese = oggiISO().slice(0, 7), contiModo = 'mese';
+let cache = { prenotazioni: {} };
+
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._t); t._t = setTimeout(() => t.style.display = 'none', 2200); }
+
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', 'X-App-Password': pwd },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401) { showLogin(); throw new Error('password'); }
+  const j = await r.json();
+  if (!r.ok) { toast(j.errore || 'Errore'); throw new Error(j.errore); }
+  return j;
+}
+
+function showLogin() { $('#login').style.display = 'flex'; $('#pwd').focus(); }
+$('#btnLogin').onclick = async () => {
+  pwd = $('#pwd').value.trim();
+  try { await api('/api/alloggi'); localStorage.setItem('airbnb_pwd', pwd); $('#login').style.display = 'none'; render(); }
+  catch { toast('Password errata'); }
+};
+$('#pwd').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnLogin').click(); });
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  vista = b.dataset.v;
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  ['oggi', 'cal', 'conti'].forEach(v => $('#v-' + v).hidden = v !== vista);
+  $('#titolo').textContent = { oggi: 'Oggi', cal: 'Calendario', conti: 'Conti' }[vista];
+  render();
+});
+
+$('#btnSync').onclick = async () => {
+  $('#btnSync').disabled = true;
+  try {
+    const e = await api('/api/sync', {});
+    toast(e.errori?.length ? 'Errore: ' + e.errori[0] : `Aggiornato · ${e.nuove_o_aggiornate} eventi` + (e.cancellate ? ` · ${e.cancellate} cancellate` : ''));
+    render();
+  } finally { $('#btnSync').disabled = false; }
+};
+
+function render() { ({ oggi: renderOggi, cal: renderCal, conti: renderConti })[vista]().catch(() => {}); }
+
+/* ------------------------------------------------------------ OGGI */
+async function renderOggi() {
+  const [pm, pren, liberi] = await Promise.all([api('/api/promemoria'), api('/api/prenotazioni'), api('/api/liberi?giorni=45')]);
+  pren.forEach(p => cache.prenotazioni[p.id] = p);
+  const todo = [];
+  pm.doppie_prenotazioni.forEach(d => todo.push(`<div class="row"><div><span class="pill warn">Doppia prenotazione</span><div class="sub">${esc(d.alloggio)} · ${fdata(d.dal)} → ${fdata(d.al)} · ${esc(d.canale_1)} + ${esc(d.canale_2)}</div></div></div>`));
+  pm.alloggiati_da_inviare.forEach(p => todo.push(`<div class="row"><div>Schedina Alloggiati<div class="sub">Arrivo ${fdata(p.check_in)}${p.nome_ospite ? ' · ' + esc(p.nome_ospite) : ''}</div></div><button class="small" onclick="setPren(${p.id},{alloggiati_inviata:true})">Inviata</button></div>`));
+  pm.pulizie_da_avvisare.forEach(c => todo.push(`<div class="row"><div>Avvisare la signora<div class="sub">Pulizia ${fdata(c.data)}</div></div><button class="small" onclick="setPul(${c.id},{avvisata:true})">Avvisata</button></div>`));
+  pm.importi_mancanti.forEach(p => { cache.prenotazioni[p.id] = p; todo.push(`<div class="row tap" onclick="editPren(${p.id})"><div>Inserisci importi<div class="sub">${fdata(p.check_in)} → ${fdata(p.check_out)}</div></div><span class="pill">Apri</span></div>`); });
+  pm.tasse_soggiorno_da_versare.forEach(p => todo.push(`<div class="row"><div>Tassa di soggiorno ${eur(p.tassa_soggiorno)}<div class="sub">Soggiorno del ${fdata(p.check_in)}</div></div><button class="small" onclick="setPren(${p.id},{tassa_versata:true})">Versata</button></div>`));
+
+  const arrivi = pren.slice(0, 8).map(p => rigaPren(p)).join('') || '<div class="empty">Nessuna prenotazione nei prossimi 60 giorni.</div>';
+  const buchi = liberi.filter(b => b.notti <= 3 && b.dal !== oggiISO()).map(b =>
+    `<div class="row"><div>${fdata(b.dal)} → ${fdata(b.al)}</div><span class="pill warn">${b.notti} nott${b.notti === 1 ? 'e' : 'i'}</span></div>`).join('');
+
+  $('#v-oggi').innerHTML = `
+    <div class="card"><h2>Da fare</h2>${todo.join('') || '<div class="empty">Tutto a posto ✓</div>'}</div>
+    <div class="card"><h2>Prossimi soggiorni</h2>${arrivi}</div>
+    ${buchi ? `<div class="card"><h2>Buchi brevi tra prenotazioni</h2>${buchi}<div class="sub" style="margin-top:6px;color:var(--muted);font-size:13px">Difficili da vendere: valuta uno sconto o un soggiorno minimo più basso.</div></div>` : ''}
+    <div style="text-align:center;margin:8px 0 16px"><button class="ghost small" onclick="nuovaPren()">+ Prenotazione diretta</button></div>`;
+}
+
+function rigaPren(p) {
+  const c = canale(p);
+  const stato = p.netto == null ? '<span class="pill warn">importi?</span>' : `<strong>${eur(p.netto)}</strong>`;
+  return `<div class="row tap" onclick="editPren(${p.id})">
+    <div>${fdata(p.check_in)} → ${fdata(p.check_out)}
+      <div class="sub"><span class="pill ${c}">${c}</span> ${p.notti} nott${p.notti === 1 ? 'e' : 'i'}${p.nome_ospite ? ' · ' + esc(p.nome_ospite) : ''}${alloggio(p) ? ' · ' + esc(alloggio(p)) : ''}</div>
+    </div>${stato}</div>`;
+}
+
+async function setPren(id, campi) { await api('/api/prenotazioni/' + id, campi); toast('Salvato'); render(); }
+async function setPul(id, campi) { await api('/api/pulizie/' + id, campi); toast('Salvato'); render(); }
+
+/* ------------------------------------------------------------ CALENDARIO */
+async function renderCal() {
+  const y = calMese.getFullYear(), m = calMese.getMonth();
+  const primo = new Date(y, m, 1, 12), ultimo = new Date(y, m + 1, 0, 12);
+  const pren = await api(`/api/prenotazioni?dal=${ymd(primo)}&al=${ymd(ultimo)}&bloccate=1`);
+  pren.forEach(p => cache.prenotazioni[p.id] = p);
+  const occ = {}, ingressi = {}, puliti = new Set(pren.filter(p => p.stato === 'confermata').map(p => p.check_out));
+  pren.forEach(p => {
+    for (let d = new Date(p.check_in + 'T12:00:00'); ymd(d) < p.check_out; d.setDate(d.getDate() + 1)) occ[ymd(d)] = p;
+    ingressi[p.check_in] = true;
+  });
+  const offset = (primo.getDay() + 6) % 7;
+  let celle = ['L', 'M', 'M', 'G', 'V', 'S', 'D'].map(d => `<div class="dow">${d}</div>`).join('');
+  for (let i = 0; i < offset; i++) celle += '<div class="day out"></div>';
+  for (let g = 1; g <= ultimo.getDate(); g++) {
+    const k = ymd(new Date(y, m, g, 12)), p = occ[k];
+    const cls = ['day', k === oggiISO() ? 'today' : '', p ? (p.stato === 'bloccata' ? 'blk' : 'occ ' + canale(p)) : ''].join(' ');
+    celle += `<div class="${cls}" ${p && p.stato !== 'bloccata' ? `onclick="editPren(${p.id})"` : ''}>
+      ${ingressi[k] && p ? '<span class="in">▸</span>' : ''}${g}${puliti.has(k) ? '<span class="dot" title="Pulizia"></span>' : ''}</div>`;
+  }
+  const conf = pren.filter(p => p.stato === 'confermata');
+  const notti = conf.reduce((s, p) => {
+    const a = new Date(Math.max(new Date(p.check_in + 'T12:00:00'), primo)), b = new Date(Math.min(new Date(p.check_out + 'T12:00:00'), new Date(y, m + 1, 1, 12)));
+    return s + Math.max(0, Math.round((b - a) / 864e5));
+  }, 0);
+  $('#v-cal').innerHTML = `
+    <div class="card">
+      <div class="monthnav"><button class="ghost" onclick="spostaMese(-1)">‹</button>
+        <strong>${primo.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' })}</strong>
+        <button class="ghost" onclick="spostaMese(1)">›</button></div>
+      <div class="grid">${celle}</div>
+      <div class="sub" style="margin-top:10px;color:var(--muted);font-size:13px">
+        Occupazione ${Math.round(notti / ultimo.getDate() * 100)}% · ${notti} notti su ${ultimo.getDate()} · ● pulizia · ▸ arrivo</div>
+    </div>
+    <div class="card"><h2>Soggiorni del mese</h2>${conf.map(rigaPren).join('') || '<div class="empty">Nessuno.</div>'}</div>`;
+}
+function spostaMese(n) { calMese.setMonth(calMese.getMonth() + n); renderCal(); }
+
+/* ------------------------------------------------------------ CONTI */
+async function renderConti() {
+  const anno = contiMese.slice(0, 4);
+  const q = contiModo === 'anno' ? `anno=${anno}` : `mese=${contiMese}`;
+  const [rie, sp, daPagare] = await Promise.all([
+    api('/api/riepilogo?' + q),
+    contiModo === 'mese' ? api('/api/spese?mese=' + contiMese) : Promise.resolve([]),
+    api('/api/pulizie?da_pagare=1'),
+  ]);
+  const t = rie.totale;
+  const etichetta = contiModo === 'anno' ? anno
+    : new Date(contiMese + '-15').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+  const perMese = contiModo === 'anno' && rie.righe.length ? `
+    <div class="card"><h2>Mese per mese</h2><table>
+      <tr><th>Mese</th><th>Notti</th><th>Netto</th><th>Costi</th><th>Utile</th></tr>
+      ${rie.righe.slice().sort((a, b) => a.mese.localeCompare(b.mese)).map(r => `<tr>
+        <td>${new Date(r.mese + 'T12:00:00').toLocaleDateString('it-IT', { month: 'short' })}${rie.righe.some(x => x.alloggio !== r.alloggio) ? ' · ' + esc(r.alloggio) : ''}</td>
+        <td>${r.notti}</td><td>${eur(r.netto)}</td><td>${eur(+r.pulizie + +r.spese)}</td>
+        <td class="${r.utile < 0 ? 'neg' : 'pos'}">${eur(r.utile)}</td></tr>`).join('')}
+    </table></div>` : '';
+  const speseHtml = contiModo === 'mese' ? `
+    <div class="card"><h2>Spese del mese</h2>
+      ${sp.map(s => `<div class="row"><div>${esc(s.descrizione || s.categoria)}<div class="sub">${fdata(s.data)} · ${s.categoria}${s.airbnb_alloggi ? '' : ' · comune'}</div></div>
+        <div>${eur(s.importo)} <button class="ghost small" onclick="eliminaSpesa(${s.id})">✕</button></div></div>`).join('') || '<div class="empty">Nessuna spesa.</div>'}
+      <div class="actions"><button onclick="nuovaSpesa()">+ Spesa</button></div></div>` : '';
+  const pulHtml = daPagare.filter(c => c.fatta || c.data < oggiISO()).length ? `
+    <div class="card"><h2>Pulizie da pagare</h2>
+      ${daPagare.filter(c => c.fatta || c.data < oggiISO()).map(c => `<div class="row"><div>${fdata(c.data)}<div class="sub">${eur(c.costo)}</div></div>
+        <button class="small" onclick="setPul(${c.id},{pagata:true,fatta:true})">Pagata</button></div>`).join('')}</div>` : '';
+
+  $('#v-conti').innerHTML = `
+    <div class="card">
+      <div class="monthnav">
+        <button class="ghost" onclick="spostaConti(-1)">‹</button>
+        <strong>${etichetta}</strong>
+        <button class="ghost" onclick="spostaConti(1)">›</button>
+      </div>
+      <div style="text-align:center;margin-bottom:12px"><div class="seg">
+        <button class="${contiModo === 'mese' ? 'on' : ''}" onclick="contiModo='mese';renderConti()">Mese</button>
+        <button class="${contiModo === 'anno' ? 'on' : ''}" onclick="contiModo='anno';renderConti()">Anno</button></div></div>
+      <div class="stats">
+        <div class="stat big"><div class="v ${t.utile < 0 ? 'neg' : 'pos'}">${eur(t.utile)}</div><div class="l">Utile (netto − pulizie − spese)</div></div>
+        <div class="stat"><div class="v">${eur(t.netto)}</div><div class="l">Netto incassato</div></div>
+        <div class="stat"><div class="v">${eur(t.lordo)}</div><div class="l">Pagato dagli ospiti</div></div>
+        <div class="stat"><div class="v">${eur(t.pulizie)}</div><div class="l">Pulizie</div></div>
+        <div class="stat"><div class="v">${eur(t.spese)}</div><div class="l">Spese</div></div>
+        <div class="stat"><div class="v">${t.notti}</div><div class="l">Notti · ${t.prenotazioni} soggiorni</div></div>
+        <div class="stat"><div class="v">${t.netto_per_notte ? eur(t.netto_per_notte) : '—'}</div><div class="l">Netto per notte</div></div>
+        <div class="stat"><div class="v">${eur(t.commissioni)}</div><div class="l">Commissioni</div></div>
+        <div class="stat"><div class="v">${eur(t.tassa_soggiorno)}</div><div class="l">Tassa di soggiorno</div></div>
+      </div>
+    </div>${perMese}${speseHtml}${pulHtml}`;
+}
+function spostaConti(n) {
+  const [y, m] = contiMese.split('-').map(Number);
+  const d = contiModo === 'anno' ? new Date(y + n, m - 1, 15) : new Date(y, m - 1 + n, 15);
+  contiMese = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  renderConti();
+}
+async function eliminaSpesa(id) { if (!confirm('Eliminare questa spesa?')) return; await api(`/api/spese/${id}/elimina`, {}); toast('Eliminata'); renderConti(); }
+
+/* ------------------------------------------------------------ SCHEDE */
+function apri(html) { $('#sheet').innerHTML = html; $('#sheet').style.display = 'block'; $('#sheetBg').style.display = 'block'; }
+function chiudi() { $('#sheet').style.display = 'none'; $('#sheetBg').style.display = 'none'; }
+$('#sheetBg').onclick = chiudi;
+const val = id => $('#' + id).value.trim();
+const numOrEmpty = id => val(id) === '' ? '' : Number(val(id).replace(',', '.'));
+
+function editPren(id) {
+  const p = cache.prenotazioni[id]; if (!p) return;
+  apri(`
+    <h3>${fdata(p.check_in)} → ${fdata(p.check_out)}</h3>
+    <div class="sub" style="color:var(--muted)"><span class="pill ${canale(p)}">${canale(p)}</span> ${p.notti} notti ${p.note ? '· ' + esc(p.note) : ''}</div>
+    <div class="two">
+      <div><label>Ospite</label><input id="f_nome" value="${esc(p.nome_ospite)}"></div>
+      <div><label>N. ospiti</label><input id="f_osp" inputmode="numeric" value="${p.ospiti ?? ''}"></div>
+    </div>
+    <div class="two">
+      <div><label>Pagato dall'ospite €</label><input id="f_lordo" inputmode="decimal" value="${p.importo_lordo ?? ''}"></div>
+      <div><label>Netto ricevuto €</label><input id="f_netto" inputmode="decimal" value="${p.netto ?? ''}"></div>
+    </div>
+    <div class="sub" style="color:var(--muted);font-size:12px;margin-top:4px">Se inserisci solo il lordo, netto e commissione vengono calcolati.</div>
+    <label>Tassa di soggiorno €</label><input id="f_tassa" inputmode="decimal" value="${p.tassa_soggiorno ?? ''}">
+    <label class="check"><input type="checkbox" id="f_all" ${p.alloggiati_inviata ? 'checked' : ''}> Schedina Alloggiati inviata</label>
+    <label class="check"><input type="checkbox" id="f_tv" ${p.tassa_versata ? 'checked' : ''}> Tassa di soggiorno versata</label>
+    <label>Note</label><textarea id="f_note" rows="2">${esc(p.note)}</textarea>
+    <div class="actions"><button class="ghost" onclick="chiudi()">Annulla</button><button class="primary" onclick="salvaPren(${id})">Salva</button></div>`);
+}
+async function salvaPren(id) {
+  const p = cache.prenotazioni[id];
+  const lordo = numOrEmpty('f_lordo'), netto = numOrEmpty('f_netto');
+  const campi = {
+    nome_ospite: val('f_nome'), ospiti: numOrEmpty('f_osp'), tassa_soggiorno: numOrEmpty('f_tassa'),
+    alloggiati_inviata: $('#f_all').checked, tassa_versata: $('#f_tv').checked, note: val('f_note'),
+  };
+  if (lordo !== '' && lordo !== p.importo_lordo) campi.importo_lordo = lordo;   // solo lordo nuovo: il server calcola netto e commissione
+  if (netto !== '' && netto !== p.netto) {
+    campi.netto = netto;
+    if (lordo !== '') campi.importo_lordo = lordo;                               // con lordo + netto il server ricava la commissione
+  }
+  await api('/api/prenotazioni/' + id, campi);
+  chiudi(); toast('Salvato'); render();
+}
+
+function nuovaSpesa() {
+  const cat = ['bollette', 'condominio', 'internet', 'scorte', 'biancheria', 'manutenzione', 'arredo', 'tasse', 'altro'];
+  apri(`
+    <h3>Nuova spesa</h3>
+    <div class="two">
+      <div><label>Importo €</label><input id="s_imp" inputmode="decimal" autofocus></div>
+      <div><label>Data</label><input id="s_data" type="date" value="${oggiISO()}"></div>
+    </div>
+    <label>Categoria</label><select id="s_cat">${cat.map(c => `<option>${c}</option>`).join('')}</select>
+    <label>Descrizione</label><input id="s_desc" placeholder="es. bolletta luce novembre">
+    <label class="check"><input type="checkbox" id="s_com"> Spesa comune a tutta la casa (divisa tra le stanze)</label>
+    <div class="actions"><button class="ghost" onclick="chiudi()">Annulla</button><button class="primary" onclick="salvaSpesa()">Salva</button></div>`);
+  $('#s_cat').onchange = () => { $('#s_com').checked = ['bollette', 'condominio', 'internet'].includes($('#s_cat').value); };
+}
+async function salvaSpesa() {
+  const imp = numOrEmpty('s_imp'); if (imp === '' || isNaN(imp)) return toast('Inserisci un importo');
+  await api('/api/spese', { importo: imp, categoria: val('s_cat'), descrizione: val('s_desc'), data: val('s_data'), comune: $('#s_com').checked });
+  chiudi(); toast('Spesa salvata'); renderConti();
+}
+
+function nuovaPren() {
+  apri(`
+    <h3>Prenotazione diretta</h3>
+    <div class="sub" style="color:var(--muted)">Per ospiti fuori da Airbnb e Booking, senza commissioni.</div>
+    <div class="two">
+      <div><label>Arrivo</label><input id="n_in" type="date"></div>
+      <div><label>Partenza</label><input id="n_out" type="date"></div>
+    </div>
+    <div class="two">
+      <div><label>Ospite</label><input id="n_nome"></div>
+      <div><label>N. ospiti</label><input id="n_osp" inputmode="numeric"></div>
+    </div>
+    <label>Importo incassato €</label><input id="n_imp" inputmode="decimal">
+    <div class="actions"><button class="ghost" onclick="chiudi()">Annulla</button><button class="primary" onclick="salvaNuovaPren()">Salva</button></div>`);
+}
+async function salvaNuovaPren() {
+  if (!val('n_in') || !val('n_out')) return toast('Inserisci le date');
+  await api('/api/prenotazioni', { check_in: val('n_in'), check_out: val('n_out'), nome_ospite: val('n_nome'), ospiti: numOrEmpty('n_osp'), importo_lordo: numOrEmpty('n_imp') });
+  chiudi(); toast('Prenotazione aggiunta'); render();
+}
+
+/* ------------------------------------------------------------ AVVIO */
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if (!pwd) showLogin(); else render();
+</script>
+</body>
+</html>

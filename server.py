@@ -4,17 +4,20 @@ Variabili d'ambiente (Render > Environment):
   SUPABASE_URL   URL del progetto Supabase
   SUPABASE_KEY   service_role key (le tabelle hanno RLS attiva)
   SYNC_TOKEN     parola segreta per /sync (usata da un cron esterno)
+  APP_PASSWORD   password per aprire la PWA (se manca si usa SYNC_TOKEN)
   PORT           impostata da Render
 """
 from __future__ import annotations
 
 import os
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
 from mcp.server.fastmcp import FastMCP
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
 from supabase import create_client
 
 from ical_sync import classifica_evento, codice_prenotazione, notti_libere, parse_ical
@@ -256,6 +259,88 @@ def promemoria() -> dict:
             .lt("check_out", oggi.isoformat()).execute().data,
         "doppie_prenotazioni": db.table("airbnb_v_sovrapposizioni").select("*").execute().data,
     }
+
+
+@mcp.tool()
+def elimina_spesa(id: int) -> dict:
+    """Elimina una spesa registrata per errore."""
+    db.table("airbnb_spese").delete().eq("id", id).execute()
+    return {"eliminata": id}
+
+
+@mcp.tool()
+def alloggi() -> list[dict]:
+    """Elenco degli alloggi (stanze) e dei canali collegati."""
+    return (db.table("airbnb_alloggi")
+              .select("id,nome,tipo,posti_letto,costo_pulizia_default,prezzo_base,prezzo_minimo,attivo,"
+                      "airbnb_canali(nome,commissione_pct,attivo,ultimo_sync)")
+              .order("id").execute().data)
+
+
+# ---------------------------------------------------------------- PWA e API
+STATIC = Path(__file__).parent / "static"
+APP_PASSWORD = os.environ.get("APP_PASSWORD") or os.environ.get("SYNC_TOKEN") or ""
+
+
+def _api(fn):
+    """Controlla la password dell'app e trasforma gli errori in JSON."""
+    async def handler(request: Request):
+        if not APP_PASSWORD or request.headers.get("x-app-password") != APP_PASSWORD:
+            return JSONResponse({"errore": "password non valida"}, status_code=401)
+        try:
+            body = await request.json() if request.method in ("POST", "PUT") else {}
+            risultato = await run_in_threadpool(fn, request, body or {})
+            return JSONResponse(risultato)
+        except Exception as e:
+            return JSONResponse({"errore": str(e)}, status_code=400)
+    return handler
+
+
+def _num(body: dict, *chiavi: str) -> dict:
+    """Tiene solo i campi presenti; stringhe vuote = non toccare."""
+    return {k: body[k] for k in chiavi if k in body and body[k] not in ("", None)}
+
+
+ROTTE_API = {
+    ("GET", "/api/promemoria"): lambda r, b: promemoria(),
+    ("GET", "/api/alloggi"): lambda r, b: alloggi(),
+    ("POST", "/api/sync"): lambda r, b: sincronizza(),
+    ("GET", "/api/prenotazioni"): lambda r, b: prenotazioni(
+        dal=r.query_params.get("dal"), al=r.query_params.get("al"),
+        includi_bloccate=r.query_params.get("bloccate") == "1"),
+    ("POST", "/api/prenotazioni"): lambda r, b: aggiungi_prenotazione_manuale(**_num(
+        b, "check_in", "check_out", "alloggio", "nome_ospite", "importo_lordo", "netto", "ospiti")),
+    ("POST", "/api/prenotazioni/{id:int}"): lambda r, b: aggiorna_prenotazione(
+        id=r.path_params["id"], **_num(b, "importo_lordo", "netto", "commissione", "ospiti",
+                                       "nome_ospite", "tassa_soggiorno", "alloggiati_inviata",
+                                       "tassa_versata", "note")),
+    ("GET", "/api/pulizie"): lambda r, b: pulizie(solo_da_fare=r.query_params.get("da_pagare") != "1"),
+    ("POST", "/api/pulizie/{id:int}"): lambda r, b: aggiorna_pulizia(
+        id=r.path_params["id"], **_num(b, "avvisata", "fatta", "pagata", "costo", "note")),
+    ("GET", "/api/spese"): lambda r, b: spese(mese=r.query_params.get("mese")),
+    ("POST", "/api/spese"): lambda r, b: aggiungi_spesa(**_num(
+        b, "importo", "categoria", "descrizione", "data", "alloggio", "comune")),
+    ("POST", "/api/spese/{id:int}/elimina"): lambda r, b: elimina_spesa(r.path_params["id"]),
+    ("GET", "/api/riepilogo"): lambda r, b: riepilogo(
+        mese=r.query_params.get("mese"),
+        anno=int(r.query_params["anno"]) if r.query_params.get("anno") else None),
+    ("GET", "/api/liberi"): lambda r, b: calendario_libero(giorni=int(r.query_params.get("giorni", 60))),
+}
+for (metodo, percorso), funzione in ROTTE_API.items():
+    mcp.custom_route(percorso, methods=[metodo])(_api(funzione))
+
+
+def _statico(nome: str, tipo: str):
+    async def handler(_: Request):
+        return FileResponse(STATIC / nome, media_type=tipo, headers={"Cache-Control": "no-cache"})
+    return handler
+
+
+for nome, tipo in [("index.html", "text/html"), ("manifest.json", "application/manifest+json"),
+                   ("sw.js", "text/javascript"), ("icon-192.png", "image/png"),
+                   ("icon-512.png", "image/png")]:
+    mcp.custom_route(f"/{nome}", methods=["GET"])(_statico(nome, tipo))
+mcp.custom_route("/", methods=["GET"])(_statico("index.html", "text/html"))
 
 
 # ---------------------------------------------------------------- endpoint HTTP

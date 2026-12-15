@@ -6,9 +6,10 @@ Server MCP per gestire la stanza su Airbnb (predisposto per più stanze e Bookin
 Tutte le tabelle hanno il prefisso `airbnb_`: si possono creare nello stesso progetto Supabase di mcp-home senza conflitti.
 1. Supabase > SQL Editor: esegui `sql/schema.sql` (poi inserisci link iCal, commissione e costo pulizia).
 2. Render: build `pip install -r requirements.txt`, start `python server.py`.
-3. Variabili d'ambiente: `SUPABASE_URL`, `SUPABASE_KEY` (service_role), `SYNC_TOKEN`.
+3. Variabili d'ambiente: `SUPABASE_URL`, `SUPABASE_KEY` (service_role), `SYNC_TOKEN`, `APP_PASSWORD` (password della PWA; se manca vale `SYNC_TOKEN`).
 4. cron-job.org: ogni ora `https://TUO-SERVIZIO.onrender.com/sync?token=SYNC_TOKEN`.
-5. Connettore Claude: `https://TUO-SERVIZIO.onrender.com/mcp`.
+5. PWA: apri `https://TUO-SERVIZIO.onrender.com/` dal telefono e aggiungila alla schermata Home.
+6. Connettore Claude: `https://TUO-SERVIZIO.onrender.com/mcp`.
 
 ## Aggiungere stanza 2 o Booking
 ```sql
